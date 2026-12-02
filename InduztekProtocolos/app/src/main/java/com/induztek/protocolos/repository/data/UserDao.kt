@@ -6,6 +6,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
+import androidx.room.Upsert
 import com.induztek.protocolos.repository.models.User
 import kotlinx.coroutines.flow.Flow
 
@@ -49,4 +50,15 @@ interface UserDao {
     // DELETE: puede fallar si el usuario tiene pruebas (FK RESTRICT).
     @Delete
     suspend fun deleteUser(user: User)
+
+    // Sincronización con el backend: inserta o actualiza sin borrar la fila.
+    @Upsert
+    suspend fun upsertUser(user: User)
+
+    @Upsert
+    suspend fun upsertUsers(users: List<User>)
+
+    // Lectura puntual de toda la tabla (para conservar contraseñas al sincronizar).
+    @Query("SELECT * FROM users ORDER BY name ASC")
+    suspend fun getAllUsersOnce(): List<User>
 }

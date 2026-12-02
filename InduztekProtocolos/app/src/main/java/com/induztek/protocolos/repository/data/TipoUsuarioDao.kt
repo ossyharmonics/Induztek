@@ -6,6 +6,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
+import androidx.room.Upsert
 import com.induztek.protocolos.repository.models.TipoUsuario
 import kotlinx.coroutines.flow.Flow
 
@@ -45,4 +46,11 @@ interface TipoUsuarioDao {
     // DELETE: puede fallar si un usuario usa este tipo (FK RESTRICT).
     @Delete
     suspend fun delete(tipo: TipoUsuario)
+
+    // Sincronización con el backend: inserta o actualiza sin borrar la fila.
+    @Upsert
+    suspend fun upsert(tipo: TipoUsuario)
+
+    @Upsert
+    suspend fun upsertAll(tipos: List<TipoUsuario>)
 }

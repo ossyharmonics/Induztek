@@ -13,6 +13,7 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -24,6 +25,8 @@ import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -31,7 +34,10 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
@@ -176,6 +182,8 @@ fun AppNavigation(
     val scope = rememberCoroutineScope()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
+    val snackbarHostState = remember { SnackbarHostState() }
+    var sincronizando by remember { mutableStateOf(false) }
 
     // Estado de sesión: usuario logueado (o null si todavía no entra).
     val loginState by loginViewModel.uiState.collectAsStateWithLifecycle()
@@ -194,6 +202,17 @@ fun AppNavigation(
         if (isLogin && drawerState.isOpen) drawerState.close()
     }
 
+    // Al iniciar sesión se sincroniza el backend con la caché de Room.
+    // El orden respeta las claves foráneas: tipos -> usuarios -> empresas -> pruebas.
+    LaunchedEffect(loginState.loggedUser?.id) {
+        if (loginState.loggedUser != null) {
+            tipoUsuarioViewModel.refrescar()
+            userViewModel.refrescar()
+            empresaViewModel.refrescar()
+            pruebaViewModel.refrescar()
+        }
+    }
+
     /**
      * Navegación entre opciones principales.
      * popUpTo(HOME) mantiene Inicio como raíz y evita apilar pantallas
@@ -203,6 +222,31 @@ fun AppNavigation(
         navController.navigate(route) {
             popUpTo(Routes.HOME) { saveState = false }
             launchSingleTop = true
+        }
+    }
+
+    // Sincronización manual del menú lateral: MySQL -> API -> Room.
+    fun sincronizar() {
+        if (sincronizando) return
+
+        scope.launch {
+            sincronizando = true
+
+            val resultados = listOf(
+                tipoUsuarioViewModel.refrescar(),
+                userViewModel.refrescar(),
+                empresaViewModel.refrescar(),
+                pruebaViewModel.refrescar()
+            )
+
+            sincronizando = false
+            snackbarHostState.showSnackbar(
+                if (resultados.all { it }) {
+                    "Sincronización completada"
+                } else {
+                    "No se pudo sincronizar con el servidor"
+                }
+            )
         }
     }
 
@@ -245,6 +289,22 @@ fun AppNavigation(
 
                     HorizontalDivider(Modifier.padding(vertical = 8.dp))
 
+                    // Sincronización manual con el backend/MySQL.
+                    NavigationDrawerItem(
+                        label = {
+                            Text(if (sincronizando) "Sincronizando..." else "Sincronizar")
+                        },
+                        icon = { Icon(Icons.Default.Sync, contentDescription = null) },
+                        selected = false,
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            sincronizar()
+                        },
+                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+                    )
+
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
+
                     // Cerrar sesión: limpia LoginViewModel y vuelve al Login
                     // borrando toda la pila para que "atrás" no regrese a Home.
                     NavigationDrawerItem(
@@ -267,6 +327,7 @@ fun AppNavigation(
         }
     ) {
         Scaffold(
+            snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
                 // La barra superior es global
                 if (!isLogin) {

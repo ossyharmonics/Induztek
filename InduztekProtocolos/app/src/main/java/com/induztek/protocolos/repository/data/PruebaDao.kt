@@ -6,6 +6,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
+import androidx.room.Upsert
 import com.induztek.protocolos.repository.models.Prueba
 import kotlinx.coroutines.flow.Flow
 
@@ -60,4 +61,11 @@ interface PruebaDao {
     // DELETE: el listado de pruebas permite eliminar con confirmación.
     @Delete
     suspend fun deletePrueba(prueba: Prueba)
+
+    // Sincronización con el backend: inserta o actualiza sin borrar la fila.
+    @Upsert
+    suspend fun upsertPrueba(prueba: Prueba)
+
+    @Upsert
+    suspend fun upsertAll(pruebas: List<Prueba>)
 }

@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Upsert
 import com.induztek.protocolos.repository.models.Empresa
 import kotlinx.coroutines.flow.Flow
 
@@ -27,4 +28,11 @@ interface EmpresaDao {
     // porque la columna nombre es UNIQUE. EmpresaViewModel captura el error.
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertEmpresa(empresa: Empresa): Long
+
+    // Sincronización con el backend: inserta o actualiza sin borrar la fila.
+    @Upsert
+    suspend fun upsert(empresa: Empresa)
+
+    @Upsert
+    suspend fun upsertAll(empresas: List<Empresa>)
 }

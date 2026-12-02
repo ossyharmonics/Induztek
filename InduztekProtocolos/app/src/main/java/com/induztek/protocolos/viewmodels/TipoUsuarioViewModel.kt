@@ -6,6 +6,11 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.induztek.protocolos.repository.data.AppDatabase
 import com.induztek.protocolos.repository.models.TipoUsuario
+import com.induztek.protocolos.repository.remote.RetrofitClient
+import com.induztek.protocolos.repository.remote.aTipoUsuario
+import com.induztek.protocolos.repository.remote.dto.TipoUsuarioRequest
+import com.induztek.protocolos.repository.remote.mensajeUsuario
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -14,6 +19,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import retrofit2.HttpException
 
 /**
  * VIEWMODEL DE TIPOS DE USUARIO (capa ViewModel de MVVM).
@@ -30,6 +36,7 @@ import kotlinx.coroutines.withContext
 class TipoUsuarioViewModel(application: Application) : AndroidViewModel(application) {
 
     private val dao = AppDatabase.getDatabase(application).tipoUsuarioDao()
+    private val api = RetrofitClient.api
 
     // READ: catálogo reactivo.
     val tipos: StateFlow<List<TipoUsuario>> = dao.getAll()
@@ -41,6 +48,15 @@ class TipoUsuarioViewModel(application: Application) : AndroidViewModel(applicat
 
     fun clearMessage() {
         _message.value = null
+    }
+
+    // Sincroniza el catálogo del backend hacia Room (caché local).
+    suspend fun refrescar(): Boolean {
+        return runCatching {
+            val remotos = api.listarTiposUsuario().map { it.aTipoUsuario() }
+            withContext(Dispatchers.IO) { dao.upsertAll(remotos) }
+            true
+        }.getOrDefault(false)
     }
 
     /**
@@ -61,17 +77,41 @@ class TipoUsuarioViewModel(application: Application) : AndroidViewModel(applicat
         }
 
         viewModelScope.launch {
+            val request = TipoUsuarioRequest(tipoUsuario = valor)
+
             try {
-                withContext(Dispatchers.IO) {
-                    val tipo = TipoUsuario(id = id, tipoUsuario = valor)
-                    if (id == 0) dao.insert(tipo) else dao.update(tipo)
+                // CREATE / UPDATE contra el backend.
+                val respuesta = if (id == 0) {
+                    api.crearTipoUsuario(request)
+                } else {
+                    api.actualizarTipoUsuario(id, request)
+                }
+
+                runCatching {
+                    withContext(Dispatchers.IO) { dao.upsert(respuesta.aTipoUsuario()) }
                 }
 
                 _message.value = null
                 onSuccess()
-            } catch (e: SQLiteConstraintException) {
-                _message.value = "El tipo \"$valor\" ya existe"
+            } catch (e: HttpException) {
+                _message.value = e.mensajeUsuario()
+            } catch (e: IOException) {
+                guardarLocal(id, valor, onSuccess)
             }
+        }
+    }
+
+    private suspend fun guardarLocal(id: Int, valor: String, onSuccess: () -> Unit) {
+        try {
+            withContext(Dispatchers.IO) {
+                val tipo = TipoUsuario(id = id, tipoUsuario = valor)
+                if (id == 0) dao.insert(tipo) else dao.update(tipo)
+            }
+
+            _message.value = null
+            onSuccess()
+        } catch (e: SQLiteConstraintException) {
+            _message.value = "El tipo \"$valor\" ya existe"
         }
     }
 
@@ -82,9 +122,19 @@ class TipoUsuarioViewModel(application: Application) : AndroidViewModel(applicat
     fun delete(tipo: TipoUsuario) {
         viewModelScope.launch {
             try {
-                withContext(Dispatchers.IO) { dao.delete(tipo) }
-            } catch (e: SQLiteConstraintException) {
-                _message.value = "No se puede eliminar \"${tipo.tipoUsuario}\": hay usuarios con ese tipo"
+                api.eliminarTipoUsuario(tipo.id)
+
+                runCatching {
+                    withContext(Dispatchers.IO) { dao.delete(tipo) }
+                }
+            } catch (e: HttpException) {
+                _message.value = e.mensajeUsuario()
+            } catch (e: IOException) {
+                try {
+                    withContext(Dispatchers.IO) { dao.delete(tipo) }
+                } catch (e2: SQLiteConstraintException) {
+                    _message.value = "No se puede eliminar \"${tipo.tipoUsuario}\": hay usuarios con ese tipo"
+                }
             }
         }
     }

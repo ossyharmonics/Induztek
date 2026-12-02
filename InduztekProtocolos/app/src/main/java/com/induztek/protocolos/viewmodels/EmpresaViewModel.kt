@@ -6,6 +6,11 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.induztek.protocolos.repository.data.AppDatabase
 import com.induztek.protocolos.repository.models.Empresa
+import com.induztek.protocolos.repository.remote.RetrofitClient
+import com.induztek.protocolos.repository.remote.aEmpresa
+import com.induztek.protocolos.repository.remote.dto.EmpresaRequest
+import com.induztek.protocolos.repository.remote.mensajeUsuario
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -14,6 +19,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import retrofit2.HttpException
 
 /**
  * VIEWMODEL DE EMPRESAS (capa ViewModel de MVVM).
@@ -29,6 +35,7 @@ import kotlinx.coroutines.withContext
 class EmpresaViewModel(application: Application) : AndroidViewModel(application) {
 
     private val empresaDao = AppDatabase.getDatabase(application).empresaDao()
+    private val api = RetrofitClient.api
 
     // READ: lista reactiva para el desplegable de clientes.
     val empresas: StateFlow<List<Empresa>> = empresaDao.getAllEmpresas()
@@ -40,6 +47,15 @@ class EmpresaViewModel(application: Application) : AndroidViewModel(application)
 
     fun clearMessage() {
         _message.value = null
+    }
+
+    // Sincroniza el catálogo del backend hacia Room (caché local).
+    suspend fun refrescar(): Boolean {
+        return runCatching {
+            val remotas = api.listarEmpresas().map { it.aEmpresa() }
+            withContext(Dispatchers.IO) { empresaDao.upsertAll(remotas) }
+            true
+        }.getOrDefault(false)
     }
 
     /**
@@ -63,14 +79,28 @@ class EmpresaViewModel(application: Application) : AndroidViewModel(application)
 
         viewModelScope.launch {
             try {
-                withContext(Dispatchers.IO) {
-                    empresaDao.insertEmpresa(Empresa(nombre = valor))
+                // CREATE contra el backend.
+                val respuesta = api.crearEmpresa(EmpresaRequest(nombre = valor))
+
+                runCatching {
+                    withContext(Dispatchers.IO) { empresaDao.upsert(respuesta.aEmpresa()) }
                 }
 
                 _message.value = null
                 onSuccess()
-            } catch (e: SQLiteConstraintException) {
-                _message.value = "La empresa \"$valor\" ya existe"
+            } catch (e: HttpException) {
+                _message.value = e.mensajeUsuario()
+            } catch (e: IOException) {
+                try {
+                    withContext(Dispatchers.IO) {
+                        empresaDao.insertEmpresa(Empresa(nombre = valor))
+                    }
+
+                    _message.value = null
+                    onSuccess()
+                } catch (e2: SQLiteConstraintException) {
+                    _message.value = "La empresa \"$valor\" ya existe"
+                }
             }
         }
     }

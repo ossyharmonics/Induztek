@@ -3,8 +3,11 @@ package com.induztek.protocolos.viewmodels
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.induztek.protocolos.repository.PruebaOperaciones
 import com.induztek.protocolos.repository.data.AppDatabase
 import com.induztek.protocolos.repository.models.Prueba
+import com.induztek.protocolos.repository.remote.RetrofitClient
+import com.induztek.protocolos.repository.remote.aPrueba
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -37,6 +40,8 @@ class PruebaViewModel(application: Application) : AndroidViewModel(application) 
 
     // Acceso directo al DAO, sin capa Repository, igual que el profesor.
     private val pruebaDao = AppDatabase.getDatabase(application).pruebaDao()
+    private val api = RetrofitClient.api
+    private val operaciones = PruebaOperaciones(dao = pruebaDao, api = api)
 
     // READ: historial reactivo. Room emite una nueva lista al insertar/editar/borrar.
     val pruebas: StateFlow<List<Prueba>> = pruebaDao.getAllPruebas()
@@ -46,16 +51,34 @@ class PruebaViewModel(application: Application) : AndroidViewModel(application) 
     val totalPruebas: StateFlow<Int> = pruebaDao.countPruebas()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
+    // Sincroniza el historial del backend hacia Room (caché local).
+    suspend fun refrescar(): Boolean {
+        return runCatching {
+            val remotas = api.listarPruebas().map { it.aPrueba() }
+            withContext(Dispatchers.IO) { pruebaDao.upsertAll(remotas) }
+            true
+        }.getOrDefault(false)
+    }
+
     // Lectura puntual para el detalle y la edición.
     suspend fun getPrueba(id: Long): Prueba? = withContext(Dispatchers.IO) {
         pruebaDao.getPruebaById(id)
     }
 
     // Lectura de la prueba anterior del mismo equipo para la comparación.
-    suspend fun getPreviousPrueba(codigoEquipo: String, fechaHora: Long): Prueba? =
-        withContext(Dispatchers.IO) {
-            pruebaDao.getPreviousPrueba(codigoEquipo, fechaHora)
+    // Se consulta primero al backend y, si no responde, se usa la caché local.
+    suspend fun getPreviousPrueba(codigoEquipo: String, fechaHora: Long): Prueba? {
+        return try {
+            api.pruebaAnterior(codigoEquipo, fechaHora)?.aPrueba()
+                ?: withContext(Dispatchers.IO) {
+                    pruebaDao.getPreviousPrueba(codigoEquipo, fechaHora)
+                }
+        } catch (e: Exception) {
+            withContext(Dispatchers.IO) {
+                pruebaDao.getPreviousPrueba(codigoEquipo, fechaHora)
+            }
         }
+    }
 
     /**
      * CREATE / UPDATE.
@@ -83,7 +106,7 @@ class PruebaViewModel(application: Application) : AndroidViewModel(application) 
         longitud: Double?,
         usuarioId: Int
     ) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch {
             val prueba = Prueba(
                 id = id,
                 tipoEquipo = tipoEquipo,
@@ -99,18 +122,14 @@ class PruebaViewModel(application: Application) : AndroidViewModel(application) 
                 usuarioId = usuarioId
             )
 
-            if (id == 0L) {
-                pruebaDao.insertPrueba(prueba)
-            } else {
-                pruebaDao.updatePrueba(prueba)
-            }
+            operaciones.guardar(prueba)
         }
     }
 
     // DELETE: la lista pide confirmación antes de llamar aquí.
     fun deletePrueba(prueba: Prueba) {
-        viewModelScope.launch(Dispatchers.IO) {
-            pruebaDao.deletePrueba(prueba)
+        viewModelScope.launch {
+            operaciones.eliminar(prueba)
         }
     }
 }

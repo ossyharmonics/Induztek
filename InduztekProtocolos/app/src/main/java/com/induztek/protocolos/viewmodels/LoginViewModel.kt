@@ -5,14 +5,20 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.induztek.protocolos.repository.data.AppDatabase
 import com.induztek.protocolos.repository.models.User
+import com.induztek.protocolos.repository.remote.RetrofitClient
+import com.induztek.protocolos.repository.remote.aTipoUsuario
+import com.induztek.protocolos.repository.remote.aUsuario
+import com.induztek.protocolos.repository.remote.dto.LoginRequest
+import com.induztek.protocolos.repository.remote.mensajeUsuario
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import retrofit2.HttpException
 
 /**
  * ESTADO DE LA PANTALLA DE LOGIN.
@@ -51,7 +57,10 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
 
     // Acceso directo al DAO,
     // Aquí no hay repositorio: el profesor mantiene el ejemplo simple.
-    private val userDao = AppDatabase.getDatabase(application).userDao()
+    private val db = AppDatabase.getDatabase(application)
+    private val userDao = db.userDao()
+    private val tipoUsuarioDao = db.tipoUsuarioDao()
+    private val api = RetrofitClient.api
 
     // Estado privado mutable: solo este ViewModel puede cambiarlo.
     private val _uiState = MutableStateFlow(LoginUiState())
@@ -86,19 +95,47 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, error = null) }
 
-            // Pequeña pausa para que el usuario alcance a ver el indicador de carga.
-            delay(600)
+            val email = state.email.trim()
 
-            val user = withContext(Dispatchers.IO) {
-                userDao.login(state.email.trim(), state.password)
-            }
+            try {
+                // Login contra el backend (Retrofit).
+                val respuesta = api.login(LoginRequest(email, state.password))
+                val usuario = respuesta.aUsuario(state.password)
 
-            _uiState.update {
-                if (user != null) {
-                    it.copy(isLoading = false, loggedUser = user, password = "")
-                } else {
-                    it.copy(isLoading = false, error = "Credenciales inválidas")
+                guardarSesionLocal(usuario)
+
+                _uiState.update {
+                    it.copy(isLoading = false, loggedUser = usuario, password = "")
                 }
+            } catch (e: HttpException) {
+                _uiState.update {
+                    it.copy(isLoading = false, error = e.mensajeUsuario())
+                }
+            } catch (e: IOException) {
+                // Sin conexión: se mantiene el login local (Room) como respaldo.
+                val user = withContext(Dispatchers.IO) {
+                    userDao.login(email, state.password)
+                }
+
+                _uiState.update {
+                    if (user != null) {
+                        it.copy(isLoading = false, loggedUser = user, password = "")
+                    } else {
+                        it.copy(isLoading = false, error = "Sin conexión con el servidor")
+                    }
+                }
+            }
+        }
+    }
+
+    // Guarda en Room los tipos y el usuario autenticado para las pantallas
+    // que consultan la caché local (el backend nunca devuelve la contraseña).
+    private suspend fun guardarSesionLocal(usuario: User) {
+        runCatching {
+            val tipos = api.listarTiposUsuario().map { it.aTipoUsuario() }
+            withContext(Dispatchers.IO) {
+                tipoUsuarioDao.upsertAll(tipos)
+                userDao.upsertUser(usuario)
             }
         }
     }

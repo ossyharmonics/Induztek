@@ -8,6 +8,9 @@
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- PERMISO DE INTERNET: necesario para comunicarse con el backend mediante Retrofit -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <!-- PERMISO DE CÁMARA: necesario para tomar la fotografía de evidencia de la prueba -->
     <uses-permission android:name="android.permission.CAMERA" />
 
@@ -25,6 +28,7 @@
 
     <application
         android:allowBackup="true"
+        android:usesCleartextTraffic="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
